@@ -1491,6 +1491,9 @@ class KVPoolWorker(BaseKVPoolWorker):
     ) -> None:
         super().__init__(vllm_config, use_layerwise, kv_cache_config)
         self._init_cache_layout()
+        from .reader_local import configure_reader_local
+
+        configure_reader_local(self)
 
     def set_external_slot_release_waiter(self, waiter: Callable[[int], None]) -> bool:
         return False
