@@ -293,6 +293,7 @@ class MemcacheBackend(Backend):
         _validate_device_ub_qos()
         self.device_id = torch.npu.current_device() if device_id is None else device_id
         self._init_bm = init_bm
+        self._preferred_local_replica = None
         self._lazy_init = lazy_init and _get_memcache_protocol() == "device_sdma"
 
         self.store: Any | None = None
@@ -368,6 +369,12 @@ class MemcacheBackend(Backend):
                 "container (e.g. -v /usr/local/Ascend/driver:/usr/local/Ascend/driver) "
                 "and that the installed driver is supported by memfabric."
             )
+        if self._init_bm and os.environ.get("FRC_READER_LOCAL_ENABLE") == "1":
+            from memcache_hybrid import ReplicateConfig
+
+            self._preferred_local_replica = ReplicateConfig()
+            self._preferred_local_replica.replicaNum = 1
+            self._preferred_local_replica.preferredLocalServiceIDs = [store.get_local_service_id()]
         time.sleep(MEMCACHE_THREAD_START_WAIT_S)
         return store
 
@@ -691,7 +698,10 @@ class MemcacheBackend(Backend):
         assert self.store is not None
         try:
             direction = MmcDirect.COPY_H2G if memory_location is MemoryLocation.HOST else MmcDirect.COPY_L2G
-            res = self.store.batch_put_from_layers(key, addr, size, direction.value)
+            if self._preferred_local_replica is None:
+                res = self.store.batch_put_from_layers(key, addr, size, direction.value)
+            else:
+                res = self.store.batch_put_from_layers(key, addr, size, direction.value, self._preferred_local_replica)
             if memory_location is not None:
                 res = require_aligned_batch_results("HiSparse Memcache PUT", key, res)
             failed_codes = [int(value) for value in res if value != 0]
